@@ -17,6 +17,13 @@ assert.equal(fmtDuration(3900), '1 u 05');
 assert.equal(instruction({ name: 'Kerkstraat', maneuver: { type: 'turn', modifier: 'left' } }), 'Sla linksaf naar Kerkstraat');
 assert.equal(instruction({ name: '', maneuver: { type: 'roundabout', exit: 2 } }), 'Neem op de rotonde de 2e afslag');
 
+// --- extract ---
+import { extractPlaces, guessType } from './extract.js';
+const pl = extractPlaces('Opgelet! Flitscontrole vandaag in de Gentsesteenweg te Lokeren richting Gent, ook op de E40');
+assert.ok(pl.includes('Gentsesteenweg') && pl.includes('Lokeren') && pl.includes('E40'), 'plaatsen: ' + pl);
+assert.equal(guessType('Alcoholcontrole aan het station'), 'alcohol');
+assert.equal(guessType('Mobiele flitscamera'), 'speed');
+
 // --- server ---
 const dir = await mkdtemp(path.join(os.tmpdir(), 'ck-'));
 const now = new Date(), end = new Date(Date.now() + 3600e3);

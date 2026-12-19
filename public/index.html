@@ -49,7 +49,20 @@
     <button data-type="speed">📸 Snelheidscontrole</button>
     <button data-type="alcohol">🍺 Alcohol-/drugscontrole</button>
     <button data-type="other">🚔 Andere controle</button>
+    <button id="importBtn" class="ghost">📋 Bericht plakken (bv. Friends of Gargamel)</button>
     <button id="sheetCancel" class="ghost">Annuleren</button>
+  </div>
+</div>
+
+<div id="importSheet" hidden>
+  <div class="sheetBox">
+    <h2>Bericht plakken</h2>
+    <p>Kopieer de tekst van een bericht en plak hem hier. De app zoekt de plaats en je kiest de juiste. Enkel de bronnaam wordt bewaard, niet het bericht zelf.</p>
+    <textarea id="importText" rows="5" placeholder="Plak hier de tekst van het bericht"></textarea>
+    <input id="importLabel" value="Friends of Gargamel" maxlength="60" aria-label="Bron">
+    <button id="importGo" class="primary">Zoek plaats</button>
+    <ul id="importResults"></ul>
+    <button id="importCancel" class="ghost">Sluiten</button>
   </div>
 </div>
 

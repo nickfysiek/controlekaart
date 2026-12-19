@@ -28,6 +28,14 @@ Omgevingsvariabelen: `PORT`, `DATA_DIR`, `CONTACT` (mailadres in de User-Agent, 
 
 Test: `npm test` (geen internet nodig).
 
+## Berichten van een Facebookpagina (bv. Friends of Gargamel)
+
+Facebook-berichten worden niet automatisch uitgelezen: Facebook staat scrapen niet toe en geeft de berichten van
+een publieke pagina niet vrij via een API. In de app: **Melden** > **Bericht plakken**. Kopieer de tekst van een
+bericht, plak hem, kies de gevonden plaats en de melding staat 2 uur op de kaart met de bronnaam (het bericht zelf
+wordt niet bewaard). Heeft de pagina ook een website, RSS-feed of Telegramkanaal, dan kan daar wel een automatische
+bron van gemaakt worden.
+
 ## Politie-aankondigingen aansluiten
 
 Er is geen centrale open API; elke politiezone of gouverneur publiceert anders. Twee manieren:

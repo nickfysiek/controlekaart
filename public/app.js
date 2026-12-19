@@ -322,6 +322,43 @@ $('sheet').querySelectorAll('button[data-type]').forEach(b => {
   };
 });
 
+
+// ---------- Bericht plakken (bv. Friends of Gargamel) ----------
+$('importBtn').onclick = () => { $('sheet').hidden = true; $('importSheet').hidden = false; };
+$('importCancel').onclick = () => { $('importSheet').hidden = true; };
+$('importGo').onclick = async () => {
+  const text = $('importText').value.trim();
+  const ul = $('importResults');
+  if (text.length < 5) return;
+  ul.innerHTML = '';
+  const wait = document.createElement('li'); wait.textContent = 'Zoeken…'; ul.append(wait);
+  try {
+    if (state.needsToken && !store.get('token', '')) {
+      const t = prompt('Toegangscode voor meldingen:');
+      if (!t) { ul.innerHTML = ''; return; }
+      store.set('token', t.trim());
+    }
+    const { type, candidates } = await api('/api/import', { method: 'POST', body: JSON.stringify({ text }) });
+    ul.innerHTML = '';
+    if (!candidates.length) { const li = document.createElement('li'); li.textContent = 'Geen plaats gevonden. Zet de melding met de knop "Melden" op de kaart.'; ul.append(li); return; }
+    for (const c of candidates) {
+      const li = document.createElement('li');
+      li.textContent = `Zet op: ${c.name.split(',').slice(0, 3).join(',')}`;
+      li.onclick = async () => {
+        try {
+          const label = ($('importLabel').value.trim() || 'Bericht').slice(0, 60);
+          await api('/api/reports', { method: 'POST', body: JSON.stringify({ lat: c.lat, lng: c.lng, type, note: `Bron: ${label}` }) });
+          toast('Controle toegevoegd');
+          $('importSheet').hidden = true; $('importText').value = '';
+          map.setView([c.lat, c.lng], 14);
+          loadBbox(map.getBounds().pad(0.2)).catch(() => {});
+        } catch (e) { toast(e.message, 4000); }
+      };
+      ul.append(li);
+    }
+  } catch (e) { ul.innerHTML = ''; const li = document.createElement('li'); li.textContent = e.message; ul.append(li); }
+};
+
 // ---------- Overig ----------
 $('voice').setAttribute('aria-pressed', String(state.voice));
 $('voice').onclick = () => {

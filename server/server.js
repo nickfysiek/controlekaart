@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGeocoder } from './geocode.js';
 import { Reports } from './reports.js';
+import { extractPlaces, guessType } from './extract.js';
 import { createCameras } from './sources/cameras.js';
 import { createAnnouncements } from './sources/announcements.js';
 
@@ -110,6 +111,22 @@ async function api(req, res, url) {
       const j = await r.json();
       return send(res, r.ok ? 200 : 502, j);
     } catch (e) { return send(res, 502, { error: 'Routeservice niet bereikbaar: ' + e.message }); }
+  }
+
+  if (url.pathname === '/api/import' && req.method === 'POST') {
+    if (REPORT_TOKEN && req.headers['x-token'] !== REPORT_TOKEN) return send(res, 401, { error: 'Token vereist' });
+    if (limited(ip, 'imp', 10, 60_000)) return send(res, 429, { error: 'Te veel aanvragen' });
+    const b = await readBody(req);
+    const text = String(b.text || '').slice(0, 3000);
+    const found = [];
+    for (const q of extractPlaces(text)) {
+      try {
+        for (const r of (await geocoder.search(`${q}, België`)).slice(0, 2)) {
+          if (inArea(r.lat, r.lng)) found.push({ query: q, name: r.name, lat: r.lat, lng: r.lng });
+        }
+      } catch { /* volgende zoekterm */ }
+    }
+    return send(res, 200, { type: guessType(text), candidates: found });
   }
 
   if (url.pathname === '/api/reports' && req.method === 'POST') {
