@@ -34,11 +34,14 @@ export function createGeocoder({ baseUrl, userAgent, dataDir }) {
   }
 
   // Zoekopdracht van een gebruiker (meerdere resultaten)
-  async function search(q) {
+  // viewbox = 'west,noord,oost,zuid'; met bounded zoekt hij alleen daarbinnen
+  async function search(q, viewbox) {
     await load();
-    const key = 'q:' + q.trim().toLowerCase();
+    const key = (viewbox ? 'b:' + viewbox + ':' : 'q:') + q.trim().toLowerCase();
     if (cache[key]) return cache[key];
-    const rows = await throttled(() => fetchJson({ q, limit: '6', countrycodes: 'be,nl,lu,fr,de' }));
+    const params = { q, limit: '6', countrycodes: 'be,nl,lu,fr,de' };
+    if (viewbox) Object.assign(params, { viewbox, bounded: '1' });
+    const rows = await throttled(() => fetchJson(params));
     const out = rows.map(r => ({ name: r.display_name, lat: +r.lat, lng: +r.lon }));
     cache[key] = out;
     save();

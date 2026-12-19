@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGeocoder } from './geocode.js';
 import { Reports } from './reports.js';
-import { extractPlaces, guessType } from './extract.js';
+import { buildQueries, guessType } from './extract.js';
 import { createCameras } from './sources/cameras.js';
 import { createAnnouncements } from './sources/announcements.js';
 
@@ -17,6 +17,8 @@ const OSRM_URL = env.OSRM_URL || 'https://router.project-osrm.org';
 const NOMINATIM_URL = env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org';
 const OVERPASS_URL = env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter';
 const REPORT_TOKEN = env.REPORT_TOKEN || '';          // optioneel: deel dit enkel met familie/collega's
+// Voorkeursgebied voor plaatsen in geplakte berichten: west,noord,oost,zuid (standaard Oostende-Middelkerke)
+const LOCAL_BOX = env.LOCAL_BOX || '2.68,51.27,3.03,51.10';
 const CONTACT = env.CONTACT || 'zet-hier-je-mailadres';
 const USER_AGENT = `controlekaart/0.1 (${CONTACT})`;
 // Alleen meldingen binnen dit gebied (België + rand) om misbruik te beperken
@@ -113,20 +115,56 @@ async function api(req, res, url) {
     } catch (e) { return send(res, 502, { error: 'Routeservice niet bereikbaar: ' + e.message }); }
   }
 
+  // Plaatsen zoeken in een bericht: eerst in het voorkeursgebied, dan in heel België
+  async function findCandidates(text) {
+    const found = [];
+    for (const { q, strong, townOnly } of buildQueries(text)) {
+      let rows = [];
+      try { rows = await geocoder.search(q, LOCAL_BOX); } catch { /* zoekdienst even weg */ }
+      let local = rows.length > 0;
+      if (!rows.length && !townOnly) {
+        try { rows = await geocoder.search(`${q}, België`); } catch { /* idem */ }
+      }
+      for (const r of rows.slice(0, 2)) {
+        if (inArea(r.lat, r.lng) && !found.some(f => Math.abs(f.lat - r.lat) + Math.abs(f.lng - r.lng) < 0.002)) {
+          found.push({ query: q, name: r.name, lat: r.lat, lng: r.lng, strong, local, townOnly: !!townOnly, hits: rows.length });
+        }
+      }
+      if (found.length >= 5) break;
+    }
+    return found;
+  }
+
   if (url.pathname === '/api/import' && req.method === 'POST') {
     if (REPORT_TOKEN && req.headers['x-token'] !== REPORT_TOKEN) return send(res, 401, { error: 'Token vereist' });
     if (limited(ip, 'imp', 10, 60_000)) return send(res, 429, { error: 'Te veel aanvragen' });
     const b = await readBody(req);
     const text = String(b.text || '').slice(0, 3000);
-    const found = [];
-    for (const q of extractPlaces(text)) {
-      try {
-        for (const r of (await geocoder.search(`${q}, België`)).slice(0, 2)) {
-          if (inArea(r.lat, r.lng)) found.push({ query: q, name: r.name, lat: r.lat, lng: r.lng });
-        }
-      } catch { /* volgende zoekterm */ }
+    return send(res, 200, { type: guessType(text), candidates: await findCandidates(text) });
+  }
+
+  // Voor de iPhone-opdracht: tekst in, melding meteen geplaatst als de plaats zeker is
+  if (url.pathname === '/api/share' && req.method === 'POST') {
+    if (REPORT_TOKEN && req.headers['x-token'] !== REPORT_TOKEN) return send(res, 401, { error: 'Token vereist' });
+    if (limited(ip, 'imp', 10, 60_000)) return send(res, 429, { message: 'Te veel aanvragen, probeer zo meteen opnieuw' });
+    const b = await readBody(req);
+    const text = String(b.text || '').trim().slice(0, 3000);
+    const source = String(b.source || 'Gedeeld bericht').slice(0, 60);
+    const openUrl = `http://${req.headers.host}/?import=${encodeURIComponent(text.slice(0, 1500))}&source=${encodeURIComponent(source)}`;
+    if (text.length < 5 || /^https?:\/\/\S+$/.test(text)) {
+      return send(res, 200, { status: 'empty', message: 'Geen tekst gevonden. Kopieer de tekst van het bericht en probeer opnieuw.', open: '' });
     }
-    return send(res, 200, { type: guessType(text), candidates: found });
+    const type = guessType(text);
+    const c = await findCandidates(text);
+    const best = c[0];
+    // Zeker = straat + gemeente gevonden, of één straat met één treffer in het voorkeursgebied
+    const sure = best && !best.townOnly && (best.strong || (best.local && best.hits === 1));
+    if (!sure) {
+      return send(res, 200, { status: 'choose', message: c.length ? 'Kies de juiste plaats in de app' : 'Geen plaats gevonden, zet hem zelf op de kaart', open: openUrl });
+    }
+    const r = reports.add({ lat: best.lat, lng: best.lng, type, note: `Bron: ${source}`, ip });
+    const kort = best.name.split(',').slice(0, 2).join(',');
+    return send(res, 201, { status: 'added', id: r.id, message: `Toegevoegd: ${kort}`, open: '' });
   }
 
   if (url.pathname === '/api/reports' && req.method === 'POST') {

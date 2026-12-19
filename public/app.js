@@ -387,5 +387,17 @@ if (store.get('intro', '') !== '1') {
 } else {
   $('locate').click();
 }
+// Geopend vanuit de iPhone-opdracht: bericht staat klaar om een plaats te kiezen
+{
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('import')) {
+    store.set('intro', '1'); $('intro').hidden = true;
+    $('importText').value = qs.get('import');
+    if (qs.get('source')) $('importLabel').value = qs.get('source');
+    $('importSheet').hidden = false;
+    history.replaceState(null, '', location.pathname);
+    setTimeout(() => $('importGo').click(), 300);
+  }
+}
 api('/api/config').then(c => { state.needsToken = c.reportsNeedToken; }).catch(() => {});
 refresh();

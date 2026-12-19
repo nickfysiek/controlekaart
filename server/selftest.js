@@ -18,7 +18,11 @@ assert.equal(instruction({ name: 'Kerkstraat', maneuver: { type: 'turn', modifie
 assert.equal(instruction({ name: '', maneuver: { type: 'roundabout', exit: 2 } }), 'Neem op de rotonde de 2e afslag');
 
 // --- extract ---
-import { extractPlaces, guessType } from './extract.js';
+import { extractPlaces, guessType, buildQueries } from './extract.js';
+const bq = buildQueries('Flitser Torhoutsesteenweg Oostende richting centrum');
+assert.equal(bq[0].q, 'Torhoutsesteenweg, Oostende'); assert.equal(bq[0].strong, true);
+assert.equal(buildQueries('Controle op de Koninklijke Baan in Westende')[0].q, 'Koninklijke Baan, Westende');
+assert.ok(buildQueries('Controle in Westende').some(q => q.q === 'Westende' && q.townOnly));
 const pl = extractPlaces('Opgelet! Flitscontrole vandaag in de Gentsesteenweg te Lokeren richting Gent, ook op de E40');
 assert.ok(pl.includes('Gentsesteenweg') && pl.includes('Lokeren') && pl.includes('E40'), 'plaatsen: ' + pl);
 assert.equal(guessType('Alcoholcontrole aan het station'), 'alcohol');
@@ -51,5 +55,7 @@ try {
   assert.equal((await j('/api/controls?bbox=51,3.6,51.1,3.8')).body.controls.length, 0, 'twee keer "weg" verwijdert');
   assert.equal((await j('/../server/server.js')).status, 404);
   assert.ok([403, 404].includes((await fetch(base + '/%2e%2e/server/server.js')).status), 'path traversal geblokkeerd');
+  const sh = await post('/api/share', { text: 'https://facebook.com/x' });
+  assert.equal(sh.body.status, 'empty');
   console.log('Alle tests geslaagd');
 } finally { srv.kill(); }
