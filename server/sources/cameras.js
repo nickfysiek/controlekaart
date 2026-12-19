@@ -12,6 +12,8 @@ area["ISO3166-1"="BE"][admin_level=2]->.be;
 out body;`;
 
 export function createCameras({ overpassUrl, userAgent, dataDir }) {
+  // Meerdere Overpass-servers (komma-gescheiden): bij een fout probeert hij de volgende
+  const endpoints = String(overpassUrl).split(',').map(u => u.trim()).filter(Boolean);
   const file = path.join(dataDir, 'cameras.json');
   let items = [];
   let fetchedAt = 0;
@@ -26,17 +28,29 @@ export function createCameras({ overpassUrl, userAgent, dataDir }) {
     setInterval(refreshIfStale, 6 * 3600e3).unref();
   }
 
+  let retryTimer = null;
+
+  async function download() {
+    let lastErr;
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'User-Agent': userAgent, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'data=' + encodeURIComponent(QUERY),
+          signal: AbortSignal.timeout(150000)
+        });
+        if (!res.ok) throw new Error(`${new URL(url).host} gaf ${res.status}`);
+        return await res.json();
+      } catch (err) { lastErr = err; console.warn('[cameras]', err.message); }
+    }
+    throw lastErr;
+  }
+
   async function refreshIfStale() {
     if (Date.now() - fetchedAt < 24 * 3600e3) return;
     try {
-      const res = await fetch(overpassUrl, {
-        method: 'POST',
-        headers: { 'User-Agent': userAgent, 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: 'data=' + encodeURIComponent(QUERY),
-        signal: AbortSignal.timeout(150000)
-      });
-      if (!res.ok) throw new Error(`Overpass ${res.status}`);
-      const data = await res.json();
+      const data = await download();
       items = data.elements.filter(e => e.type === 'node').map(e => ({
         id: 'osm-' + e.id,
         source: 'osm',
@@ -50,8 +64,11 @@ export function createCameras({ overpassUrl, userAgent, dataDir }) {
       await writeFile(file, JSON.stringify({ fetchedAt, items }));
       console.log('[cameras]', status);
     } catch (err) {
-      status = `fout bij verversen: ${err.message}` + (items.length ? ' (oude cache in gebruik)' : '');
+      status = `fout bij verversen: ${err.message}` + (items.length ? ' (oude cache in gebruik)' : '') + ', nieuwe poging over 10 min';
       console.warn('[cameras]', status);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(refreshIfStale, 10 * 60e3);
+      retryTimer.unref();
     }
   }
 
