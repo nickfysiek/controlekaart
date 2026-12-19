@@ -87,4 +87,4 @@ echo "==> Klaar. Gezondheidscheck:"
 pct exec "$CTID" -- curl -fsS http://localhost:8080/api/health || echo "(app start nog op)"
 echo
 echo "Open http://${IP}:8080  (container $CTID)"
-echo "Bijwerken later: pct exec $CTID -- controlekaart-update"
+echo "Bijwerken later: pct exec $CTID -- /usr/local/bin/controlekaart-update"
