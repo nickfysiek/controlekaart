@@ -1,0 +1,12 @@
+{
+  "name": "controlekaart",
+  "version": "0.1.0",
+  "description": "Navigatie-webapp met flitspalen, aangekondigde politiecontroles en meldingen van gebruikers",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node server/selftest.js"
+  }
+}

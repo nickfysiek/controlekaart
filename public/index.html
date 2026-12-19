@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Controlekaart</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14213d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top">
+  <form id="searchForm" autocomplete="off">
+    <input id="q" type="search" placeholder="Zoek adres of plaats" aria-label="Bestemming" enterkeyhint="search">
+    <button type="submit" aria-label="Zoeken">🔍</button>
+  </form>
+  <ul id="results" hidden></ul>
+</div>
+
+<div id="banner" role="alert" hidden></div>
+
+<div id="navbar" hidden>
+  <div id="navMain">
+    <div id="navDist"></div>
+    <div id="navText"></div>
+  </div>
+  <div id="navSub"></div>
+  <button id="stopNav">Stop</button>
+</div>
+
+<div id="routeCard" hidden>
+  <div id="routeInfo"></div>
+  <button id="startNav" class="primary">Start navigatie</button>
+  <button id="cancelRoute">✕</button>
+</div>
+
+<div id="fabs">
+  <button id="locate" aria-label="Mijn locatie">◎</button>
+  <button id="voice" aria-label="Stem aan of uit" aria-pressed="true">🔊</button>
+  <button id="report" aria-label="Controle melden">🚨<span>Melden</span></button>
+</div>
+
+<div id="sheet" hidden>
+  <div class="sheetBox">
+    <h2>Wat zie je?</h2>
+    <button data-type="speed">📸 Snelheidscontrole</button>
+    <button data-type="alcohol">🍺 Alcohol-/drugscontrole</button>
+    <button data-type="other">🚔 Andere controle</button>
+    <button id="sheetCancel" class="ghost">Annuleren</button>
+  </div>
+</div>
+
+<div id="intro" hidden>
+  <div class="sheetBox">
+    <h2>Voor je vertrekt</h2>
+    <p>Bedien deze app nooit tijdens het rijden: laat de passagier de kaart en meldingen bedienen, of stop eerst.</p>
+    <p>Controles komen uit drie bronnen: vaste flitspalen (OpenStreetMap), aangekondigde controles van de politie en meldingen van gebruikers. De lijst is nooit volledig: houd je altijd aan de snelheidslimiet.</p>
+    <button id="introOk" class="primary">Begrepen</button>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="app.js" type="module"></script>
+</body>
+</html>

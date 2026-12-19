@@ -1,0 +1,11 @@
+[
+  {
+    "id": "pz-voorbeeld",
+    "name": "PZ Voorbeeld",
+    "url": "https://www.politie.be/voorbeeld/aangekondigde-controles",
+    "municipality": "Lokeren",
+    "lineRegex": "^(?<day>\\d{1,2})/(?<month>\\d{1,2})\\s+(?<street>[A-Za-zÀ-ÿ' .-]+?)\\s*$",
+    "type": "speed",
+    "enabled": false
+  }
+]
