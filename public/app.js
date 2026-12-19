@@ -22,8 +22,10 @@ const state = {
   route: null, dest: null, steps: [], stepAlong: [], announced: new Set(),
   lastIdx: 0, offCount: 0, lastReroute: 0,
   controls: new Map(), markers: new Map(), alerted: new Map(),
-  needsToken: false, wake: null
+  needsToken: false, wake: null,
+  showCameras: store.get('cameras', '0') === '1'
 };
+const visible = c => c.source !== 'osm' || state.showCameras;
 
 // ---------- Hulpjes ----------
 function toast(msg, ms = 2800) {
@@ -93,11 +95,12 @@ function popupFor(c) {
 
 function syncMarkers() {
   for (const [id, m] of state.markers) {
-    if (!state.controls.has(id)) { m.remove(); state.markers.delete(id); }
+    const c = state.controls.get(id);
+    if (!c || !visible(c)) { m.remove(); state.markers.delete(id); }
   }
   const view = map.getBounds().pad(0.5);
   for (const [id, c] of state.controls) {
-    if (state.markers.has(id) || !view.contains([c.lat, c.lng])) continue;
+    if (state.markers.has(id) || !visible(c) || !view.contains([c.lat, c.lng])) continue;
     const icon = L.divIcon({ className: '', html: `<div class="pin ${c.source}">${ICON[c.source]}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] });
     state.markers.set(id, L.marker([c.lat, c.lng], { icon }).bindPopup(() => popupFor(c)).addTo(map));
   }
@@ -158,6 +161,7 @@ function checkAlerts() {
   const now = Date.now();
   let best = null;
   for (const c of state.controls.values()) {
+    if (!visible(c)) continue;
     const d = haversine(me, [c.lat, c.lng]);
     if (d > 700) continue;
     let ahead = false;
@@ -360,6 +364,13 @@ $('importGo').onclick = async () => {
 };
 
 // ---------- Overig ----------
+$('cams').setAttribute('aria-pressed', String(state.showCameras));
+$('cams').onclick = () => {
+  state.showCameras = !state.showCameras; store.set('cameras', state.showCameras ? '1' : '0');
+  $('cams').setAttribute('aria-pressed', String(state.showCameras));
+  syncMarkers(); checkAlerts();
+  toast(state.showCameras ? 'Flitspalen zichtbaar' : 'Flitspalen verborgen');
+};
 $('voice').setAttribute('aria-pressed', String(state.voice));
 $('voice').onclick = () => {
   state.voice = !state.voice; store.set('voice', state.voice ? '1' : '0');

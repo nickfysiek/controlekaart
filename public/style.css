@@ -41,7 +41,7 @@ body.navigating #fabs { bottom: calc(20px + var(--safe-b)); }
 #fabs button { width: 52px; height: 52px; padding: 0; font-size: 22px; border-radius: 50%; }
 #fabs #report { width: auto; border-radius: 26px; padding: 0 18px; background: var(--red); color: #fff; font-weight: 700; display: flex; gap: 8px; align-items: center; font-size: 20px; }
 #fabs #report span { font-size: 16px; }
-#voice[aria-pressed="false"] { opacity: .55; }
+#voice[aria-pressed="false"], #cams[aria-pressed="false"] { opacity: .45; }
 
 #sheet, #intro { position: fixed; inset: 0; z-index: 1200; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }
 #intro { align-items: center; }
