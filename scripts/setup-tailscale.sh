@@ -24,8 +24,8 @@ if ! pct exec "$CTID" -- tailscale status >/dev/null 2>&1; then
   pct exec "$CTID" -- tailscale up --hostname=controlekaart --timeout=300s
 fi
 
-echo "==> HTTPS aanzetten"
-if ! pct exec "$CTID" -- tailscale serve --bg --yes 8080; then
+echo "==> HTTPS aanzetten (vraagt Tailscale om een link te openen, doe dat en wacht)"
+if ! pct exec "$CTID" -- tailscale serve --bg 8080; then
   echo
   echo "!! Zet in het Tailscale-beheer MagicDNS en HTTPS Certificates aan (DNS-pagina) en voer dit script opnieuw uit."
   exit 1
