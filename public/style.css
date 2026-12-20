@@ -53,11 +53,15 @@ body.navigating #fabs { bottom: calc(20px + var(--safe-b)); }
 
 #toast { position: fixed; z-index: 1300; left: 50%; transform: translateX(-50%); bottom: calc(150px + var(--safe-b)); background: #000c; color: #fff; padding: 10px 16px; border-radius: 20px; max-width: 90%; text-align: center; }
 
-.pin { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-size: 18px; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
+.pin { cursor: pointer;  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-size: 18px; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
 .pin.osm { background: #6c757d; }
 .pin.police { background: var(--blue); }
 .pin.user { background: var(--red); }
-.me { width: 22px; height: 22px; background: var(--blue); border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 6px rgba(29,111,220,.25); }
+.me { width: 40px; height: 40px; filter: drop-shadow(0 1px 3px rgba(0,0,0,.45)); }
+.me:not(.dir) path { display: none; }
+#view3d { font-size: 16px !important; font-weight: 800; }
+.maplibregl-popup-content { color: #14213d; border-radius: 12px; }
+.maplibregl-ctrl-attrib { font-size: 11px; }
 .popup button { padding: 8px 12px; margin: 6px 6px 0 0; box-shadow: none; border: 1px solid #999; }
 .popup small { opacity: .75; }
 

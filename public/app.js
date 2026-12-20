@@ -7,15 +7,68 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* privémodus */ } }
 };
 
-// ---------- Kaart ----------
-const map = L.map('map', { zoomControl: false, center: [51.05, 3.72], zoom: 12 });
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19, attribution: '© OpenStreetMap'
-}).addTo(map);
+// ---------- Kaart (MapLibre: vectorkaart met 3D) ----------
+// Coördinaten: de app werkt intern met [lat, lng]; MapLibre wil [lng, lat]. Omzetten gebeurt enkel hier.
+const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+const RASTER_STYLE = {   // reserve als de vectorkaart niet laadt
+  version: 8,
+  sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' } },
+  layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
+};
+const ll = ([lat, lng]) => [lng, lat];
+const map = new maplibregl.Map({
+  container: 'map', style: STYLE_URL, center: [3.72, 51.05], zoom: 12,
+  attributionControl: { compact: true }, pitchWithRotate: true, maxPitch: 70
+});
+let styleFailed = false;
+map.on('error', e => {
+  if (!styleFailed && !map.isStyleLoaded() && /style|fetch|Failed/i.test(String(e?.error?.message || ''))) {
+    styleFailed = true; map.setStyle(RASTER_STYLE);
+  }
+});
 
-const routeLine = L.polyline([], { color: '#1d6fdc', weight: 7, opacity: .85 }).addTo(map);
-const destMarker = L.marker([0, 0], { opacity: 0 }).addTo(map);
+// Bounds in [lat, lng]-stijl, met marge
+function viewBounds(pad = 0) {
+  const b = map.getBounds();
+  const dLat = (b.getNorth() - b.getSouth()) * pad, dLng = (b.getEast() - b.getWest()) * pad;
+  return makeBounds(b.getSouth() - dLat, b.getWest() - dLng, b.getNorth() + dLat, b.getEast() + dLng);
+}
+function makeBounds(s, w, n, e) {
+  return { getSouth: () => s, getWest: () => w, getNorth: () => n, getEast: () => e,
+    contains: ([lat, lng]) => lat >= s && lat <= n && lng >= w && lng <= e };
+}
+
+// Route, bestemming en 3D-gebouwen (opnieuw toevoegen na elke stijlwissel)
+let routeCoords = [];
+function addOverlays() {
+  if (!map.getSource('route')) {
+    map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: routeCoords } } });
+    map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#0b3f8a', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 6, 17, 16] } });
+    map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#1d6fdc', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 17, 11] } });
+  }
+  // 3D-gebouwen: de stijl heeft ze meestal al; anders zelf toevoegen
+  const style = map.getStyle();
+  const hasExtrusion = style.layers.some(l => l.type === 'fill-extrusion');
+  const vec = Object.entries(style.sources).find(([, src]) => src.type === 'vector');
+  if (!hasExtrusion && vec) {
+    try {
+      map.addLayer({ id: 'buildings-3d', type: 'fill-extrusion', source: vec[0], 'source-layer': 'building', minzoom: 14,
+        paint: { 'fill-extrusion-color': '#d9d4cc', 'fill-extrusion-opacity': 0.8,
+          'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0] } }, 'route-casing');
+    } catch { /* geen gebouwlaag in deze kaart */ }
+  }
+}
+map.on('style.load', addOverlays);
+function setRouteLine(coords) {
+  routeCoords = coords;
+  map.getSource('route')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords } });
+}
+const destMarker = new maplibregl.Marker({ color: '#d62828' });
 let meMarker = null;
+let openPopup = null;
 
 const state = {
   pos: null, follow: false, nav: false, voice: store.get('voice', '1') === '1',
@@ -23,7 +76,8 @@ const state = {
   lastIdx: 0, offCount: 0, lastReroute: 0,
   controls: new Map(), markers: new Map(), alerted: new Map(),
   needsToken: false, wake: null,
-  showCameras: store.get('cameras', '0') === '1'
+  showCameras: store.get('cameras', '0') === '1',
+  pausedUntil: 0, camBearing: 0
 };
 const visible = c => c.source !== 'osm' || state.showCameras;
 
@@ -84,7 +138,7 @@ function popupFor(c) {
     for (const [v, label] of [['still', '👍 Nog steeds'], ['gone', '👎 Is weg']]) {
       const b = document.createElement('button'); b.textContent = label;
       b.onclick = async () => {
-        try { await api(`/api/reports/${c.id}/vote`, { method: 'POST', body: JSON.stringify({ vote: v }) }); toast('Bedankt'); map.closePopup(); refresh(); }
+        try { await api(`/api/reports/${c.id}/vote`, { method: 'POST', body: JSON.stringify({ vote: v }) }); toast('Bedankt'); openPopup?.remove(); refresh(); }
         catch (e) { toast(e.message); }
       };
       el.append(document.createElement('br'), b);
@@ -98,18 +152,21 @@ function syncMarkers() {
     const c = state.controls.get(id);
     if (!c || !visible(c)) { m.remove(); state.markers.delete(id); }
   }
-  const view = map.getBounds().pad(0.5);
+  const view = viewBounds(0.5);
   for (const [id, c] of state.controls) {
     if (state.markers.has(id) || !visible(c) || !view.contains([c.lat, c.lng])) continue;
-    const icon = L.divIcon({ className: '', html: `<div class="pin ${c.source}">${ICON[c.source]}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] });
-    state.markers.set(id, L.marker([c.lat, c.lng], { icon }).bindPopup(() => popupFor(c)).addTo(map));
+    const el = document.createElement('div');
+    el.className = `pin ${c.source}`; el.textContent = ICON[c.source];
+    const popup = new maplibregl.Popup({ offset: 20, closeButton: true, maxWidth: '260px' });
+    popup.on('open', () => { popup.setDOMContent(popupFor(c)); openPopup = popup; });
+    state.markers.set(id, new maplibregl.Marker({ element: el }).setLngLat([c.lng, c.lat]).setPopup(popup).addTo(map));
   }
 }
 
 let refreshTimer;
 function refresh() {
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => loadBbox(map.getBounds().pad(0.2)).catch(e => toast(e.message)), 500);
+  refreshTimer = setTimeout(() => loadBbox(viewBounds(0.2)).catch(e => toast(e.message)), 500);
 }
 map.on('moveend', refresh);
 setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
@@ -123,7 +180,7 @@ async function loadAlongRoute(route) {
     last.push([lat, lng]);
   }
   for (const [lat, lng] of last) {
-    try { await loadBbox(L.latLngBounds([lat - 0.08, lng - 0.12], [lat + 0.08, lng + 0.12])); } catch { /* volgende blok */ }
+    try { await loadBbox(makeBounds(lat - 0.08, lng - 0.12, lat + 0.08, lng + 0.12)); } catch { /* volgende blok */ }
   }
 }
 
@@ -132,27 +189,67 @@ function onPosition(p) {
   const { latitude: lat, longitude: lng, heading, speed, accuracy } = p.coords;
   state.pos = { lat, lng, heading: Number.isFinite(heading) ? heading : null, speed: Number.isFinite(speed) ? speed : null, accuracy };
   if (!meMarker) {
-    meMarker = L.marker([lat, lng], { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
-  } else meMarker.setLatLng([lat, lng]);
-  if (state.follow || state.nav) map.setView([lat, lng], state.nav ? Math.max(map.getZoom(), 16) : map.getZoom(), { animate: false });
-  if (state.nav) navTick();
+    const el = document.createElement('div'); el.className = 'me';
+    el.innerHTML = '<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="11" fill="#1d6fdc" stroke="#fff" stroke-width="3"/><path d="M20 4 L27 17 L20 14 L13 17 Z" fill="#1d6fdc" stroke="#fff" stroke-width="1.5"/></svg>';
+    meMarker = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'viewport' }).setLngLat([lng, lat]).addTo(map);
+  } else meMarker.setLngLat([lng, lat]);
+  if (state.nav) { navTick(); navCamera(); }
+  else if (state.follow) map.easeTo({ center: [lng, lat], duration: 500 });
+  meMarker.setRotation(state.nav ? state.camBearing : (state.pos.heading ?? 0));
+  meMarker.getElement().classList.toggle('dir', state.nav || state.pos.heading !== null);
   checkAlerts();
+}
+
+// Zoom volgens snelheid: dichtbij in de stad, verder weg op de autosnelweg, extra dichtbij vlak voor een afslag
+function speedZoom(speed, nextTurn) {
+  const kmh = (speed ?? 0) * 3.6;
+  let z = kmh < 30 ? 17.2 : kmh < 55 ? 16.6 : kmh < 85 ? 15.9 : kmh < 105 ? 15.3 : 14.8;
+  if (nextTurn !== null && nextTurn < 180) z = Math.max(z, 17);
+  return z;
+}
+
+// Richting: GPS-koers als je rijdt, anders de richting van de route op die plek
+function routeBearing() {
+  const c = state.route?.coords, i = state.lastIdx;
+  if (!c || i >= c.length - 1) return state.camBearing;
+  return bearing([c[i][1], c[i][0]], [c[i + 1][1], c[i + 1][0]]);
+}
+
+function navCamera() {
+  if (!state.pos || Date.now() < state.pausedUntil) return;
+  const moving = (state.pos.speed ?? 0) > 2 && state.pos.heading !== null;
+  const target = moving ? state.pos.heading : routeBearing();
+  // Kleine schommelingen van het kompas niet volgen
+  if (angleDiff(target, state.camBearing) > 4) state.camBearing = target;
+  const h = map.getContainer().clientHeight;
+  map.easeTo({
+    center: [state.pos.lng, state.pos.lat], bearing: state.camBearing, pitch: state.pitch3d ? 60 : 0,
+    zoom: speedZoom(state.pos.speed, state.nextTurn ?? null),
+    padding: { top: Math.round(h * 0.42), bottom: 0, left: 0, right: 0 },   // je positie in het onderste derde
+    duration: 900, easing: t => t
+  });
 }
 
 let watchId = null;
 function startWatch() {
   if (watchId !== null || !('geolocation' in navigator)) return;
-  watchId = navigator.geolocation.watchPosition(onPosition, err => toast('Locatie niet beschikbaar: ' + err.message, 4000),
+  watchId = navigator.geolocation.watchPosition(onPosition, err => {
+    // Een tijdelijke hapering (geen nieuwe fix) negeren zolang we al een positie hebben
+    if (err.code === 1) toast('Locatie geweigerd: sta locatie toe voor deze site in Safari (aA-menu > Websiteinstellingen)', 6000);
+    else if (!state.pos) toast('Locatie zoeken…', 3000);
+  },
     { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
 }
 
 $('locate').onclick = () => {
   startWatch();
+  if (state.nav) { state.pausedUntil = 0; navCamera(); return; }
   state.follow = true;
-  if (state.pos) map.setView([state.pos.lat, state.pos.lng], Math.max(map.getZoom(), 15));
+  if (state.pos) map.easeTo({ center: [state.pos.lng, state.pos.lat], zoom: Math.max(map.getZoom(), 15), bearing: 0, pitch: 0 });
   else toast('Locatie zoeken…');
 };
-map.on('dragstart', () => { if (!state.nav) state.follow = false; });
+// Zelf de kaart verschuiven tijdens navigatie: 10 s pauze, daarna terug volgen
+map.on('dragstart', () => { if (state.nav) state.pausedUntil = Date.now() + 10_000; else state.follow = false; });
 
 // ---------- Waarschuwingen ----------
 function checkAlerts() {
@@ -229,20 +326,24 @@ async function planRoute(dest, fromPos) {
     state.steps = r.legs.flatMap(l => l.steps);
     state.stepAlong = state.steps.map(s => project(state.route, [s.maneuver.location[1], s.maneuver.location[0]]).along);
     state.announced = new Set(); state.lastIdx = 0; state.offCount = 0;
-    routeLine.setLatLngs(r.geometry.coordinates.map(([lng, lat]) => [lat, lng]));
-    destMarker.setLatLng([dest.lat, dest.lng]).setOpacity(1);
+    setRouteLine(r.geometry.coordinates);
+    destMarker.setLngLat([dest.lng, dest.lat]).addTo(map);
     $('routeInfo').innerHTML = '';
     $('routeInfo').append(`${fmtDuration(r.duration)} · ${fmtDist(r.distance)}`);
     const sm = document.createElement('small'); sm.textContent = dest.name.split(',').slice(0, 2).join(','); $('routeInfo').append(sm);
     $('routeCard').hidden = false;
-    if (!state.nav) map.fitBounds(routeLine.getBounds().pad(0.15));
+    if (!state.nav) {
+      const lngs = r.geometry.coordinates.map(c => c[0]), lats = r.geometry.coordinates.map(c => c[1]);
+      map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+        { padding: { top: 90, bottom: 110, left: 40, right: 70 }, bearing: 0, pitch: 0, duration: 800 });
+    }
     loadAlongRoute(state.route);
   } catch (e) { toast(e.message, 4000); }
 }
 
 $('cancelRoute').onclick = () => {
   stopNav(); state.route = null; state.dest = null;
-  routeLine.setLatLngs([]); destMarker.setOpacity(0); $('routeCard').hidden = true;
+  setRouteLine([]); destMarker.remove(); $('routeCard').hidden = true;
 };
 
 // ---------- Navigatie ----------
@@ -251,11 +352,14 @@ async function startNav() {
   startWatch();
   state.nav = true; state.follow = true;
   document.body.classList.add('navigating');
+  openPopup?.remove();
+  $('results').hidden = true;
   $('navbar').hidden = false; $('routeCard').hidden = true;
   if (state.voice) { try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch { /* iOS ontgrendelen */ } }
   try { state.wake = await navigator.wakeLock?.request('screen'); } catch { /* scherm kan uitgaan */ }
   say('Navigatie gestart');
-  if (state.pos) { map.setView([state.pos.lat, state.pos.lng], 16); navTick(); checkAlerts(); }
+  state.camBearing = routeBearing(); state.pausedUntil = 0;
+  if (state.pos) { navTick(); navCamera(); checkAlerts(); }
 }
 function stopNav() {
   state.nav = false;
@@ -263,6 +367,8 @@ function stopNav() {
   $('navbar').hidden = true;
   try { state.wake?.release(); } catch { /* al vrijgegeven */ }
   speechSynthesis?.cancel?.();
+  map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 700 });
+  meMarker?.setRotation(state.pos?.heading ?? 0);
 }
 $('startNav').onclick = startNav;
 $('stopNav').onclick = () => { stopNav(); if (state.route) $('routeCard').hidden = false; };
@@ -290,6 +396,7 @@ function navTick() {
   if (i < 0) i = state.steps.length - 1;
   const step = state.steps[i];
   const dist = Math.max(0, state.stepAlong[i] - pr.along);
+  state.nextTurn = step.maneuver?.type === 'arrive' ? null : dist;
   $('navDist').textContent = fmtDist(dist);
   $('navText').textContent = instruction(step);
   const eta = new Date(Date.now() + (remaining / state.route.length) * state.duration * 1000);
@@ -311,7 +418,7 @@ $('sheetCancel').onclick = () => { $('sheet').hidden = true; };
 $('sheet').querySelectorAll('button[data-type]').forEach(b => {
   b.onclick = async () => {
     $('sheet').hidden = true;
-    const at = state.pos ? { lat: state.pos.lat, lng: state.pos.lng } : map.getCenter();
+    const at = state.pos ? { lat: state.pos.lat, lng: state.pos.lng } : map.getCenter();   // LngLat heeft ook .lat/.lng
     if (!state.pos) toast('Geen GPS: melding op het midden van de kaart');
     try {
       if (state.needsToken && !store.get('token', '')) {
@@ -321,7 +428,7 @@ $('sheet').querySelectorAll('button[data-type]').forEach(b => {
       }
       await api('/api/reports', { method: 'POST', body: JSON.stringify({ lat: at.lat, lng: at.lng, type: b.dataset.type }) });
       toast('Melding geplaatst, bedankt');
-      loadBbox(map.getBounds().pad(0.2)).catch(() => {});
+      loadBbox(viewBounds(0.2)).catch(() => {});
     } catch (e) { toast(e.message, 4000); }
   };
 });
@@ -354,8 +461,8 @@ $('importGo').onclick = async () => {
           await api('/api/reports', { method: 'POST', body: JSON.stringify({ lat: c.lat, lng: c.lng, type, note: `Bron: ${label}` }) });
           toast('Controle toegevoegd');
           $('importSheet').hidden = true; $('importText').value = '';
-          map.setView([c.lat, c.lng], 14);
-          loadBbox(map.getBounds().pad(0.2)).catch(() => {});
+          map.easeTo({ center: [c.lng, c.lat], zoom: 14 });
+          loadBbox(viewBounds(0.2)).catch(() => {});
         } catch (e) { toast(e.message, 4000); }
       };
       ul.append(li);
@@ -364,6 +471,14 @@ $('importGo').onclick = async () => {
 };
 
 // ---------- Overig ----------
+state.pitch3d = store.get('3d', '1') === '1';
+$('view3d').textContent = state.pitch3d ? '3D' : '2D';
+$('view3d').onclick = () => {
+  state.pitch3d = !state.pitch3d; store.set('3d', state.pitch3d ? '1' : '0');
+  $('view3d').textContent = state.pitch3d ? '3D' : '2D';
+  if (state.nav) { state.pausedUntil = 0; navCamera(); } else map.easeTo({ pitch: state.pitch3d ? 50 : 0 });
+  toast(state.pitch3d ? '3D-weergave tijdens navigatie' : 'Platte weergave');
+};
 $('cams').setAttribute('aria-pressed', String(state.showCameras));
 $('cams').onclick = () => {
   state.showCameras = !state.showCameras; store.set('cameras', state.showCameras ? '1' : '0');

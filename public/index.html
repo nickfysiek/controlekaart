@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14213d">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -39,6 +39,7 @@
 
 <div id="fabs">
   <button id="locate" aria-label="Mijn locatie">◎</button>
+  <button id="view3d" aria-label="3D of 2D tijdens navigatie">3D</button>
   <button id="cams" aria-label="Flitspalen tonen of verbergen" aria-pressed="false">📷</button>
   <button id="voice" aria-label="Stem aan of uit" aria-pressed="true">🔊</button>
   <button id="report" aria-label="Controle melden">🚨<span>Melden</span></button>
@@ -78,7 +79,7 @@
 
 <div id="toast" hidden></div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="app.js" type="module"></script>
 </body>
 </html>

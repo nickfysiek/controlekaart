@@ -8,7 +8,8 @@ Navigatie-webapp (PWA) met controles op de kaart uit drie bronnen:
 | 👮 Politie | aangekondigde controles | `data/announcements.json` (handmatig) en/of `data/sources.json` (webpagina's die ontleed worden) |
 | 🚨 Gebruikers | meldingen met 👍/👎 | opgeslagen in `data/reports.json`, verlopen na 2 u (👍 verlengt, 2x 👎 verwijdert) |
 
-Navigatie: zoeken (Nominatim), route (OSRM), stap-voor-stap Nederlandse aanwijzingen met stem,
+Navigatie: vectorkaart met 3D-weergave (MapLibre + OpenFreeMap), kaart draait mee en zoomt volgens snelheid,
+zoeken (Nominatim), route (OSRM), stap-voor-stap Nederlandse aanwijzingen met stem,
 automatisch herberekenen, en een waarschuwing (banner, stem, trilling) als er een controle op je route ligt.
 
 ## Starten
