@@ -125,7 +125,7 @@ async function api(req, res, url) {
       if (!rows.length && !townOnly) {
         try { rows = await geocoder.search(`${q}, België`); } catch { /* idem */ }
       }
-      for (const r of rows.slice(0, 2)) {
+      for (const r of rows.slice(0, strong ? 4 : 2)) {
         if (inArea(r.lat, r.lng) && !found.some(f => Math.abs(f.lat - r.lat) + Math.abs(f.lng - r.lng) < 0.002)) {
           found.push({ query: q, name: r.name, lat: r.lat, lng: r.lng, strong, local, townOnly: !!townOnly, hits: rows.length });
         }
@@ -157,8 +157,11 @@ async function api(req, res, url) {
     const type = guessType(text);
     const c = await findCandidates(text);
     const best = c[0];
-    // Zeker = straat + gemeente gevonden, of één straat met één treffer in het voorkeursgebied
-    const sure = best && !best.townOnly && (best.strong || (best.local && best.hits === 1));
+    // Lange straten komen terug in stukken; liggen die ver uit elkaar, dan is de plek niet zeker
+    const spread = best ? Math.max(0, ...c.filter(x => x.query === best.query)
+      .map(x => Math.hypot((x.lat - best.lat) * 111000, (x.lng - best.lng) * 70000))) : 0;
+    // Zeker = straat (+ gemeente) met treffers binnen 600 m van elkaar
+    const sure = best && !best.townOnly && (best.strong || (best.local && best.hits === 1)) && spread < 600;
     if (!sure) {
       return send(res, 200, { status: 'choose', message: c.length ? 'Kies de juiste plaats in de app' : 'Geen plaats gevonden, zet hem zelf op de kaart', open: openUrl });
     }

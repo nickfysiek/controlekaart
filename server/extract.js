@@ -22,7 +22,8 @@ export function buildQueries(text) {
     out.push({ q: st, strong: false });
   }
   for (const t of towns) out.push({ q: t, strong: false, townOnly: true });
-  for (const p of places) if (!out.some(o => o.q === p)) out.push({ q: p, strong: false });
+  // Losse woordgroepen alleen als er geen straat of gemeente gevonden werd (anders enkel ruis)
+  if (!out.length) for (const p of places) out.push({ q: p, strong: false });
   const seen = new Set();
   return out.filter(o => !seen.has(o.q.toLowerCase()) && seen.add(o.q.toLowerCase())).slice(0, 6);
 }
