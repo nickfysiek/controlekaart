@@ -13,7 +13,7 @@ const env = process.env;
 const PORT = +env.PORT || 8080;
 const DATA_DIR = path.resolve(env.DATA_DIR || path.join(ROOT, 'data'));
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const OSRM_URL = env.OSRM_URL || 'https://router.project-osrm.org';
+const OSRM_URLS = (env.OSRM_URL || 'https://router.project-osrm.org/route/v1/driving,https://routing.openstreetmap.de/routed-car/route/v1/driving').split(',').map(u => u.trim()).filter(Boolean);
 const NOMINATIM_URL = env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org';
 const OVERPASS_URL = env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter';
 const REPORT_TOKEN = env.REPORT_TOKEN || '';          // optioneel: deel dit enkel met familie/collega's
@@ -107,12 +107,20 @@ async function api(req, res, url) {
     const to = (url.searchParams.get('to') || '').split(',').map(Number);
     if (from.length !== 2 || to.length !== 2 || [...from, ...to].some(Number.isNaN)) return send(res, 400, { error: 'from=lat,lng&to=lat,lng' });
     if (limited(ip, 'route', 60, 60_000)) return send(res, 429, { error: 'Te veel routeaanvragen' });
-    const target = `${OSRM_URL}/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson&steps=true&language=nl`;
-    try {
-      const r = await fetch(target, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(20000) });
-      const j = await r.json();
-      return send(res, r.ok ? 200 : 502, j);
-    } catch (e) { return send(res, 502, { error: 'Routeservice niet bereikbaar: ' + e.message }); }
+    // Meerdere routeservers: bij een fout of drukte de volgende proberen
+    let lastErr = 'onbekende fout';
+    for (const base of OSRM_URLS) {
+      const target = `${base}/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson&steps=true`;
+      try {
+        const r = await fetch(target, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(15000) });
+        const j = await r.json().catch(() => null);
+        if (r.ok && j?.code === 'Ok') return send(res, 200, j);
+        if (j?.code === 'NoRoute') return send(res, 404, { error: 'Geen route gevonden tussen deze punten' });
+        lastErr = `${new URL(base).host} gaf ${r.status}${j?.message ? ' (' + j.message + ')' : ''}`;
+      } catch (e) { lastErr = `${new URL(base).host}: ${e.message}`; }
+      console.warn('[route]', lastErr);
+    }
+    return send(res, 502, { error: 'Routeservice tijdelijk niet bereikbaar, probeer zo opnieuw (' + lastErr + ')' });
   }
 
   // Plaatsen zoeken in een bericht: eerst in het voorkeursgebied, dan in heel België
