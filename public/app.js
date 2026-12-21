@@ -9,7 +9,22 @@ const store = {
 
 // ---------- Kaart (MapLibre: vectorkaart met 3D) ----------
 // Coördinaten: de app werkt intern met [lat, lng]; MapLibre wil [lng, lat]. Omzetten gebeurt enkel hier.
-const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+const STYLE_DAY = 'https://tiles.openfreemap.org/styles/liberty';
+const STYLE_NIGHT = 'https://tiles.openfreemap.org/styles/dark';
+
+// Zonnestand (benadering, ±1°) om automatisch naar de nachtkaart te gaan
+function sunAltitude(date, lat, lng) {
+  const r = Math.PI / 180, d = date / 86400000 - 10957.5;
+  const g = (357.529 + 0.98560028 * d) * r, q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * r, e = (23.439 - 0.00000036 * d) * r;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = ((18.697374558 + 24.06570982441908 * d) % 24) * 15;
+  const ha = (gmst + lng) * r - ra;
+  return Math.asin(Math.sin(lat * r) * Math.sin(dec) + Math.cos(lat * r) * Math.cos(dec) * Math.cos(ha)) / r;
+}
+const isNight = (lat = 51.2, lng = 2.9) => sunAltitude(Date.now(), lat, lng) < -4;
+let night = isNight();
+const STYLE_URL = night ? STYLE_NIGHT : STYLE_DAY;
 const RASTER_STYLE = {   // reserve als de vectorkaart niet laadt
   version: 8,
   sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' } },
@@ -18,7 +33,7 @@ const RASTER_STYLE = {   // reserve als de vectorkaart niet laadt
 const ll = ([lat, lng]) => [lng, lat];
 const map = new maplibregl.Map({
   container: 'map', style: STYLE_URL, center: [3.72, 51.05], zoom: 12,
-  attributionControl: { compact: true }, pitchWithRotate: true, maxPitch: 70
+  attributionControl: { compact: true }, pitchWithRotate: true, maxPitch: 80
 });
 let styleFailed = false;
 map.on('error', e => {
@@ -50,17 +65,73 @@ function addOverlays() {
   }
   // 3D-gebouwen: de stijl heeft ze meestal al; anders zelf toevoegen
   const style = map.getStyle();
-  const hasExtrusion = style.layers.some(l => l.type === 'fill-extrusion');
   const vec = Object.entries(style.sources).find(([, src]) => src.type === 'vector');
-  if (!hasExtrusion && vec) {
+  if (!style.layers.some(l => l.type === 'fill-extrusion') && vec) {
     try {
       map.addLayer({ id: 'buildings-3d', type: 'fill-extrusion', source: vec[0], 'source-layer': 'building', minzoom: 14,
-        paint: { 'fill-extrusion-color': '#d9d4cc', 'fill-extrusion-opacity': 0.8,
-          'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+        paint: { 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
           'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0] } }, 'route-casing');
     } catch { /* geen gebouwlaag in deze kaart */ }
   }
+  // Gebouwen: kleur volgens hoogte, lichte verloop van onder naar boven, zon schuin van opzij
+  for (const l of map.getStyle().layers.filter(l => l.type === 'fill-extrusion')) {
+    try {
+      map.setPaintProperty(l.id, 'fill-extrusion-color', night
+        ? ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8], 0, '#2b3242', 30, '#3a4357', 80, '#4b5670']
+        : ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8], 0, '#e4ded4', 30, '#d6cfc4', 80, '#c3bdb6']);
+      map.setPaintProperty(l.id, 'fill-extrusion-opacity', 0.92);
+      map.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
+    } catch { /* oudere stijl */ }
+  }
+  try { map.setLight({ anchor: 'map', position: [1.3, 225, 35], intensity: night ? 0.25 : 0.45, color: night ? '#a8b4d8' : '#fff6e8' }); } catch { /* geen licht */ }
+  // Lucht, horizon en nevel in de verte
+  try {
+    map.setSky(night
+      ? { 'sky-color': '#0b1426', 'horizon-color': '#22314f', 'fog-color': '#1a2338', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.75, 'atmosphere-blend': 0.6 }
+      : { 'sky-color': '#7fb6ea', 'horizon-color': '#dfeaf5', 'fog-color': '#e8eef4', 'sky-horizon-blend': 0.5, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.8, 'atmosphere-blend': 0.7 });
+  } catch { /* lucht niet ondersteund */ }
+  // De auto: schaduw + carrosserie + cabine, als 3D-blokken op de weg
+  if (!map.getSource('car')) {
+    map.addSource('car', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'car-shadow', type: 'fill', source: 'car', filter: ['==', ['get', 'part'], 'shadow'],
+      paint: { 'fill-color': '#000', 'fill-opacity': 0.35 } });
+    map.addLayer({ id: 'car', type: 'fill-extrusion', source: 'car', filter: ['!=', ['get', 'part'], 'shadow'],
+      paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'],
+        'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 1, 'fill-extrusion-vertical-gradient': true } });
+  }
 }
+
+// Auto-vorm in meter rond (0,0), neus naar het noorden; schaal volgens zoom zodat hij altijd ~44 px lang is
+function carFeatures(lat, lng, bearingDeg, zoom) {
+  const mpp = 78271.517 * Math.cos(lat * Math.PI / 180) / 2 ** zoom;   // meter per pixel (512-tegels)
+  const Ln = 64 * mpp, W = Ln * 0.46;
+  const rad = bearingDeg * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+  const toLL = ([x, y]) => {   // x naar rechts, y vooruit (meter) -> lng/lat
+    const e = x * cs + y * sn, n = -x * sn + y * cs;
+    return [lng + e / (111320 * Math.cos(lat * Math.PI / 180)), lat + n / 110540];
+  };
+  const poly = pts => ({ type: 'Polygon', coordinates: [[...pts, pts[0]].map(toLL)] });
+  const rr = (w, l, y0, c) => [[-w / 2, y0], [-w / 2 + c, y0 - c], [w / 2 - c, y0 - c], [w / 2, y0], [w / 2, y0 + l], [w / 2 - c, y0 + l + c * 0.6], [-w / 2 + c, y0 + l + c * 0.6], [-w / 2, y0 + l]];
+  const H = Ln * 0.2;
+  return [
+    { type: 'Feature', properties: { part: 'shadow' }, geometry: poly(rr(W * 1.15, Ln * 0.95, -Ln * 0.5, W * 0.15).map(([x, y]) => [x + W * 0.12, y - Ln * 0.05])) },
+    { type: 'Feature', properties: { part: 'body', base: H * 0.18, height: H, color: '#f4f6fa' }, geometry: poly(rr(W, Ln * 0.84, -Ln * 0.44, W * 0.12)) },
+    { type: 'Feature', properties: { part: 'cabin', base: H, height: H * 1.55, color: night ? '#0e1a30' : '#1b2a44' }, geometry: poly(rr(W * 0.82, Ln * 0.42, -Ln * 0.2, W * 0.1)) },
+    { type: 'Feature', properties: { part: 'roof', base: H * 1.55, height: H * 1.62, color: '#e8ecf3' }, geometry: poly(rr(W * 0.7, Ln * 0.3, -Ln * 0.13, W * 0.08)) }
+  ];
+}
+function setCar(show) {
+  const src = map.getSource('car');
+  if (!src) return;
+  if (!show || !state.disp) { src.setData({ type: 'FeatureCollection', features: [] }); return; }
+  src.setData({ type: 'FeatureCollection', features: carFeatures(state.disp.lat, state.disp.lng, state.disp.bearing, map.getZoom()) });
+}
+
+// Elke 5 minuten nagaan of het dag of nacht is
+setInterval(() => {
+  const n = isNight(state?.pos?.lat, state?.pos?.lng);
+  if (n !== night && !styleFailed) { night = n; map.setStyle(n ? STYLE_NIGHT : STYLE_DAY); }
+}, 5 * 60_000);
 map.on('style.load', addOverlays);
 function setRouteLine(coords) {
   routeCoords = coords;
@@ -193,10 +264,11 @@ function onPosition(p) {
     el.innerHTML = '<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="11" fill="#1d6fdc" stroke="#fff" stroke-width="3"/><path d="M20 4 L27 17 L20 14 L13 17 Z" fill="#1d6fdc" stroke="#fff" stroke-width="1.5"/></svg>';
     meMarker = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'viewport' }).setLngLat([lng, lat]).addTo(map);
   } else meMarker.setLngLat([lng, lat]);
-  if (state.nav) { navTick(); navCamera(); }
+  state.fix = { lat, lng, speed: state.pos.speed, heading: state.pos.heading, t: performance.now() };
+  if (state.nav) navTick();
   else if (state.follow) map.easeTo({ center: [lng, lat], duration: 500 });
-  meMarker.setRotation(state.nav ? state.camBearing : (state.pos.heading ?? 0));
-  meMarker.getElement().classList.toggle('dir', state.nav || state.pos.heading !== null);
+  meMarker.setRotation(state.pos.heading ?? 0);
+  meMarker.getElement().classList.toggle('dir', state.pos.heading !== null);
   checkAlerts();
 }
 
@@ -215,20 +287,41 @@ function routeBearing() {
   return bearing([c[i][1], c[i][0]], [c[i + 1][1], c[i + 1][0]]);
 }
 
-function navCamera() {
-  if (!state.pos || Date.now() < state.pausedUntil) return;
-  const moving = (state.pos.speed ?? 0) > 2 && state.pos.heading !== null;
-  const target = moving ? state.pos.heading : routeBearing();
-  // Kleine schommelingen van het kompas niet volgen
-  if (angleDiff(target, state.camBearing) > 4) state.camBearing = target;
+
+// Vloeiende navigatie: tussen twee GPS-posities rekent de app de beweging zelf door (60 beelden/s)
+let lastFrame = 0;
+const lerpAngle = (a, b, k) => { const d = ((b - a + 540) % 360) - 180; return (a + d * k + 360) % 360; };
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!state.nav || !state.fix) { lastFrame = now; return; }
+  const dt = Math.min(0.1, (now - lastFrame) / 1000 || 0.016); lastFrame = now;
+  const f = state.fix;
+  // Voorspelde positie: laatste fix + snelheid × verstreken tijd in de rijrichting (max 1,5 s vooruit)
+  let pLat = f.lat, pLng = f.lng;
+  const moving = (f.speed ?? 0) > 1.5 && f.heading !== null;
+  if (moving) {
+    const ahead = Math.min(1.5, (now - f.t) / 1000) * f.speed, r = f.heading * Math.PI / 180;
+    pLat += (ahead * Math.cos(r)) / 110540;
+    pLng += (ahead * Math.sin(r)) / (111320 * Math.cos(f.lat * Math.PI / 180));
+  }
+  const target = moving ? f.heading : routeBearing();
+  if (!state.disp) state.disp = { lat: pLat, lng: pLng, bearing: target, zoom: map.getZoom(), pitch: map.getPitch() };
+  const d = state.disp;
+  const k = 1 - Math.exp(-dt / 0.3);              // positie volgt in ~0,3 s
+  // Grote sprong (bv. eerste fix of herberekening): meteen erheen
+  if (Math.abs(pLat - d.lat) + Math.abs(pLng - d.lng) > 0.003) { d.lat = pLat; d.lng = pLng; }
+  d.lat += (pLat - d.lat) * k; d.lng += (pLng - d.lng) * k;
+  if (angleDiff(target, d.bearing) > 2) d.bearing = lerpAngle(d.bearing, target, 1 - Math.exp(-dt / 0.6));
+  d.zoom += (speedZoom(f.speed, state.nextTurn ?? null) - d.zoom) * (1 - Math.exp(-dt / 1.5));
+  d.pitch += ((state.pitch3d ? 65 : 0) - d.pitch) * (1 - Math.exp(-dt / 0.8));
+  state.camBearing = d.bearing;
+  setCar(true);
+  if (Date.now() < state.pausedUntil) return;     // gebruiker kijkt zelf rond
   const h = map.getContainer().clientHeight;
-  map.easeTo({
-    center: [state.pos.lng, state.pos.lat], bearing: state.camBearing, pitch: state.pitch3d ? 60 : 0,
-    zoom: speedZoom(state.pos.speed, state.nextTurn ?? null),
-    padding: { top: Math.round(h * 0.42), bottom: 0, left: 0, right: 0 },   // je positie in het onderste derde
-    duration: 900, easing: t => t
-  });
+  map.jumpTo({ center: [d.lng, d.lat], bearing: d.bearing, pitch: d.pitch, zoom: d.zoom,
+    padding: { top: Math.round(h * 0.45), bottom: 0, left: 0, right: 0 } });
 }
+requestAnimationFrame(frame);
 
 let watchId = null;
 function startWatch() {
@@ -243,7 +336,7 @@ function startWatch() {
 
 $('locate').onclick = () => {
   startWatch();
-  if (state.nav) { state.pausedUntil = 0; navCamera(); return; }
+  if (state.nav) { state.pausedUntil = 0; return; }
   state.follow = true;
   if (state.pos) map.easeTo({ center: [state.pos.lng, state.pos.lat], zoom: Math.max(map.getZoom(), 15), bearing: 0, pitch: 0 });
   else toast('Locatie zoeken…');
@@ -358,8 +451,9 @@ async function startNav() {
   if (state.voice) { try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch { /* iOS ontgrendelen */ } }
   try { state.wake = await navigator.wakeLock?.request('screen'); } catch { /* scherm kan uitgaan */ }
   say('Navigatie gestart');
-  state.camBearing = routeBearing(); state.pausedUntil = 0;
-  if (state.pos) { navTick(); navCamera(); checkAlerts(); }
+  state.camBearing = routeBearing(); state.pausedUntil = 0; state.disp = null;
+  if (meMarker) meMarker.getElement().style.display = 'none';
+  if (state.pos) { navTick(); checkAlerts(); }
 }
 function stopNav() {
   state.nav = false;
@@ -368,7 +462,8 @@ function stopNav() {
   try { state.wake?.release(); } catch { /* al vrijgegeven */ }
   speechSynthesis?.cancel?.();
   map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 700 });
-  meMarker?.setRotation(state.pos?.heading ?? 0);
+  setCar(false); state.disp = null;
+  if (meMarker) { meMarker.getElement().style.display = ''; meMarker.setRotation(state.pos?.heading ?? 0); }
 }
 $('startNav').onclick = startNav;
 $('stopNav').onclick = () => { stopNav(); if (state.route) $('routeCard').hidden = false; };
@@ -476,7 +571,7 @@ $('view3d').textContent = state.pitch3d ? '3D' : '2D';
 $('view3d').onclick = () => {
   state.pitch3d = !state.pitch3d; store.set('3d', state.pitch3d ? '1' : '0');
   $('view3d').textContent = state.pitch3d ? '3D' : '2D';
-  if (state.nav) { state.pausedUntil = 0; navCamera(); } else map.easeTo({ pitch: state.pitch3d ? 50 : 0 });
+  if (state.nav) state.pausedUntil = 0; else map.easeTo({ pitch: state.pitch3d ? 50 : 0 });
   toast(state.pitch3d ? '3D-weergave tijdens navigatie' : 'Platte weergave');
 };
 $('cams').setAttribute('aria-pressed', String(state.showCameras));
